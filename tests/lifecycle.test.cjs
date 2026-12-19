@@ -449,3 +449,43 @@ test("inline branch hiding excludes the old prompt and its reply until it is rea
   assert.equal(q("output").textContent, "1 / 1");
   assert.equal(q(".text").textContent, "hidden");
 });
+
+test("rapid duplicate clicks share a jump and only the latest target is highlighted", async (t) => {
+  const { w, q, close } = await app({ html: turn("a") + turn("b") });
+  t.after(close);
+  const root = w.document.querySelector("main");
+  root.style.overflowY = "auto";
+  Object.defineProperties(root, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 1800 },
+  });
+  root.getBoundingClientRect = () => ({ top: 0, bottom: 300 });
+  root.scrollTop = 500;
+  const calls = [],
+    flashes = [];
+  root.scrollTo = ({ top, behavior }) => {
+    calls.push([top, behavior]);
+    root.scrollTop = behavior === "smooth" && calls.length === 1 ? 530 : top;
+  };
+  for (const [i, node] of [...root.children].entries()) {
+    node.getBoundingClientRect = () => {
+      const top = 800 + i * 200 - root.scrollTop;
+      return { top, bottom: top + 20, width: 100, height: 20 };
+    };
+    node.animate = () => {
+      flashes.push(i);
+      return { cancel() {} };
+    };
+  }
+  q(".jump").click();
+  q(".jump").click();
+  q('[data-pos="1"] .jump').click();
+  await delay(350);
+  assert.deepEqual(calls, [
+    [660, "smooth"],
+    [530, "instant"],
+    [860, "smooth"],
+  ]);
+  assert.deepEqual(flashes, [1]);
+  assert.equal(q(".status").textContent, "Prompt located");
+});

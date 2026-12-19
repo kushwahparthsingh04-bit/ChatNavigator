@@ -1,8 +1,10 @@
 "use strict";
 (() => {
-  function scroller(node) {
+  // A scrollable wrapper around one long prompt is not the conversation.
+  function scroller(node, peer) {
     for (let n = node?.parentElement; n; n = n.parentElement) {
       if (
+        (!peer || n.contains(peer)) &&
         n.scrollHeight > n.clientHeight + 2 &&
         /(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY)
       )
@@ -40,25 +42,183 @@
       top < bottom
     );
   }
+  function conversationBox(index, target) {
+    const mounted = index.live.values();
+    const first = mounted.next().value;
+    const node = index.live.get(target?.id) || first;
+    return scroller(node, node === first ? mounted.next().value : first);
+  }
+
+  function viewportTop(box) {
+    return box === document.scrollingElement
+      ? 0
+      : box.getBoundingClientRect().top + box.clientTop;
+  }
+
+  function destination(rect, origin, height) {
+    // Keep the beginning of a multi-screen prompt visible.
+    return origin + rect.top - Math.max(0, (height - rect.height) / 2);
+  }
+
+  // Remember individual turn coordinates before a virtualizer removes them,
+  // including windows visited by hand. Avoid measuring an entire long thread.
+  function rememberPositions(index, box) {
+    if (!index.windowed || index.live.size > 128) return;
+    const origin = box.scrollTop - viewportTop(box);
+    const height = box.clientHeight;
+    for (const [id, node] of index.live) {
+      if (id.startsWith("node:")) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width && rect.height)
+        index.positions.set(id, destination(rect, origin, height));
+    }
+  }
+
+  // Native smooth scrolling outlives scrollTo(). Wait for this pane alone,
+  // and brake synchronously on interruption before a new jump can take over.
+  async function scrollAndSettle(box, top, signal, alive, wait) {
+    const initial = box.scrollTop;
+    let previous = initial;
+    const reduced = globalThis.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    function stop() {
+      if (box.isConnected)
+        box.scrollTo({ top: box.scrollTop, behavior: "instant" });
+    }
+    if (Math.abs(top - previous) <= 1 || reduced) {
+      if (Math.abs(top - previous) > 1)
+        box.scrollTo({ top, behavior: "instant" });
+      await wait(130, signal);
+      return alive();
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      box.scrollTo({ top, behavior: "smooth" });
+      let quiet = 0;
+      for (let i = 0; i < 32; i++) {
+        await wait(65, signal);
+        if (!alive()) return false;
+        const now = box.scrollTop;
+        quiet = now === previous ? quiet + 1 : 0;
+        if (quiet >= 2 && now !== initial) return true;
+        previous = now;
+      }
+      stop();
+      return false;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+
+  // A jump never runs the two-edge scan or its scroll restoration.
+  async function jump(
+    {
+      index,
+      target,
+      signal,
+      refresh,
+      highlight,
+      status,
+      clock = () => performance.now(),
+      wait = delay,
+    },
+    box,
+    alive,
+  ) {
+    const deadline = clock() + 22000;
+    const hint = index.positions.get(target.id);
+    const lookup = () => {
+      const node = index.live.get(target.id);
+      if (!node?.isConnected || index.key(node) !== target.id) return null;
+      index.dirty(node);
+      const text = index.read(node).value || "[Attachment or empty message]";
+      return text === target.text ? node : null;
+    };
+    status("Locating prompt…");
+    let direction = 0;
+    for (let step = 0; step < 500 && clock() < deadline; step++) {
+      if (!alive()) return;
+      const node = lookup();
+      const start = box.scrollTop;
+      let top;
+      if (node) {
+        const rect = node.getBoundingClientRect();
+        if (!rect.width || !rect.height) break;
+        top = destination(rect, start - viewportTop(box), box.clientHeight);
+      } else {
+        if (index.live.has(target.id) || target.id.startsWith("node:")) break;
+        // Cold cache or stale offset: seek only towards the indexed turn.
+        // Never guess a direction if the mounted window straddles a gap.
+        const row = index.rows.findIndex((r) => r.id === target.id);
+        const first = index.rows.findIndex((r) => index.live.has(r.id));
+        const last = index.rows.findLastIndex((r) => index.live.has(r.id));
+        const toward =
+          row < 0 || first < 0 ? 0 : row < first ? -1 : row > last ? 1 : 0;
+        if (!toward || (direction && toward !== direction)) break;
+        if (
+          !step &&
+          Number.isFinite(hint) &&
+          Math.sign(hint - start) === toward
+        ) {
+          top = hint;
+        } else {
+          top = start + toward * Math.max(80, box.clientHeight * 0.82);
+          status("Locating " + (toward > 0 ? "↓ " : "↑ ") + (row + 1));
+        }
+      }
+      top = Math.max(
+        0,
+        Math.min(Math.round(top), box.scrollHeight - box.clientHeight),
+      );
+      if (!node && Math.abs(top - start) <= 1) break;
+      direction = Math.sign(top - start);
+      if (!(await scrollAndSettle(box, top, signal, alive, wait)) || !alive())
+        break;
+      refresh(direction);
+      if (!alive()) return;
+      let current = lookup();
+      // A virtual window can mount a little after the scroll comes to rest.
+      if (
+        !current &&
+        !index.live.has(target.id) &&
+        (node || top === Math.round(hint))
+      ) {
+        await wait(220, signal);
+        if (!alive()) return;
+        refresh(direction);
+        if (!alive()) return;
+        current = lookup();
+      }
+      if (current && visible(current)) {
+        highlight(current);
+        return "Prompt located";
+      }
+      if (node || Math.abs(box.scrollTop - start) < 1) break;
+    }
+    return "Prompt unavailable or changed. Retry or rescan.";
+  }
+
   // The caller owns the generation check. Every asynchronous boundary rechecks it.
-  async function travel({
-    index,
-    target,
-    signal,
-    valid,
-    refresh,
-    status,
-    highlight,
-    onSweep = () => {},
-    clock = () => performance.now(),
-    wait = delay,
-  }) {
+  async function travel(options) {
+    const {
+      index,
+      target,
+      signal,
+      valid,
+      refresh,
+      status,
+      onSweep = () => {},
+      clock = () => performance.now(),
+      wait = delay,
+    } = options;
     const ok = () => !signal.aborted && valid();
     if (!ok()) return;
     const first = index.live.values().next().value;
     if (!first) return "No mounted prompts. Load the conversation and retry.";
-    const box = scroller(first);
+    const box = conversationBox(index, target);
     const alive = () => ok() && box.isConnected;
+    if (target) return jump(options, box, alive);
     const start = box.scrollTop;
     const visited = new Set();
     const startTime = clock();
@@ -77,67 +237,17 @@
       } else move(start);
     }
 
-    const lookup = () => {
-      const n = index.live.get(target.id);
-      if (!n?.isConnected || index.key(n) !== target.id) return null;
-      // A recycled node may have changed while detached from the observer.
-      index.dirty(n);
-      const text = index.read(n).value || "[Attachment or empty message]";
-      return text === target.text ? n : null;
-    };
     let direction = -1,
       still = 0,
-      last = "",
-      passes = 0;
-    // An offset is only a hint. It never substitutes for verifying the
-    // mounted ID, text and visibility after the page settles.
-    const hint = target && index.positions.get(target.id);
-    if (Number.isFinite(hint) && !index.live.has(target.id)) {
-      direction = hint > start ? 1 : -1;
-      move(hint);
-      await wait(170, signal);
-      if (!alive()) return;
-      refresh(direction);
-      if (!alive()) return;
-      direction = -1;
-    }
+      last = "";
     let observedWindow;
-    for (
-      let step = 0;
-      step < 500 && clock() - startTime < (target ? 22000 : 60000);
-      step++
-    ) {
+    for (let step = 0; step < 500 && clock() - startTime < 60000; step++) {
       if (!alive()) return "Conversation moved. Retry.";
       refresh(direction);
       if (!alive()) return;
-      if (!target && direction > 0 && observedWindow !== index.live) {
+      if (direction > 0 && observedWindow !== index.live) {
         observedWindow = index.live;
-        for (const id of observedWindow.keys()) {
-          if (!visited.has(id) && index.windowed && !id.startsWith("node:"))
-            index.positions.set(id, box.scrollTop);
-          visited.add(id);
-        }
-      }
-      if (target) {
-        const node = lookup();
-        if (node) {
-          node.scrollIntoView({
-            block: "center",
-            inline: "nearest",
-            behavior: "instant",
-          });
-          await wait(130, signal);
-          if (!alive()) return;
-          refresh(0);
-          if (!alive()) return;
-          if (lookup() === node && visible(node)) {
-            highlight(node);
-            return "Prompt located";
-          }
-          if (++passes >= 3) break;
-          continue;
-        }
-        if (index.live.has(target.id) || target.id.startsWith("node:")) break;
+        for (const id of observedWindow.keys()) visited.add(id);
       }
       const max = Math.max(0, box.scrollHeight - box.clientHeight);
       const pos = box.scrollTop;
@@ -159,21 +269,18 @@
           last = "";
           continue;
         }
-        if (!target && visited.size) onSweep(visited);
+        if (visited.size) onSweep(visited);
         restore();
-        return target
-          ? "Prompt unavailable. Rescan the current branch."
-          : index.rows.length === 0 ||
-              index.ambiguous ||
-              (index.windowed &&
-                index.rows.some((r) => r.id.startsWith("node:")))
-            ? "Partial scan · Unstable messages. Scroll manually and retry."
-            : index.rows.length +
+        return index.rows.length === 0 ||
+          index.ambiguous ||
+          (index.windowed && index.rows.some((r) => r.id.startsWith("node:")))
+          ? "Partial scan · Unstable messages. Scroll manually and retry."
+          : index.rows.length +
               " found · Reached both edges. Hidden turns may be missing.";
       }
       const pct = Math.round((100 * pos) / Math.max(1, max));
       status(
-        (target ? "Locating" : "Scanning") +
+        "Scanning" +
           (direction < 0 ? " ↑ " : " ↓ ") +
           pct +
           "% · " +
@@ -190,9 +297,7 @@
       await wait(edge ? 240 : 105, signal);
     }
     restore();
-    return target
-      ? "Prompt unavailable or changed. Retry or rescan."
-      : "Partial scan · Time or progress limit. Scroll manually and retry.";
+    return "Partial scan · Time or progress limit. Scroll manually and retry.";
   }
-  Object.assign(CN, { scroller, travel });
+  Object.assign(CN, { conversationBox, rememberPositions, travel });
 })();

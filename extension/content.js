@@ -103,6 +103,7 @@
       };
     }
     async function run(row) {
+      if (row && operation?.promptId === row.id && valid()) return;
       cancel();
       if (!valid()) return switchRoute();
       if (cache && scope() !== cache.token) return check();
@@ -110,6 +111,7 @@
       const ix = index;
       const target = row && { id: row.id, text: row.prompt };
       const task = (operation = new AbortController());
+      task.promptId = target?.id;
       ui.busy(true);
       try {
         const result = await CN.travel({
@@ -351,7 +353,8 @@
         index.update(root, dir, !!operation);
         const node = index.live.values().next().value;
         if (node) {
-          const scroll = CN.scroller(node);
+          const scroll = CN.conversationBox(index);
+          CN.rememberPositions(index, scroll);
           if (scroll !== box) {
             box = scroll;
             top = box.scrollTop;

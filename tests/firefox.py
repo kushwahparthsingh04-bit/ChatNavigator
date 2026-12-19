@@ -121,7 +121,29 @@ def test(tmp):
         js(prefix+'s.querySelector(".jump").click()')
         until(prefix+'return s.querySelector(".status").textContent==="Prompt located"')
         assert js('return document.querySelector("main").scrollTop')>5000
-        print(site,'search and nested jump OK',flush=True)
+        # Select a neighboring prompt while the outer document is scrollable.
+        # Neither the page nor the conversation should jump up to the start.
+        js(prefix+'''const main=document.querySelector("main");
+            document.body.style.cssText="padding:180px 0 1200px";
+            window.scrollTo(0,150);
+            const rect=main.children[15].firstElementChild.getBoundingClientRect();
+            const center=main.scrollTop + rect.top - main.getBoundingClientRect().top
+                - (main.clientHeight-rect.height)/2;
+            main.dataset.center=center;
+            main.scrollTop=Math.round(center)-100;
+            const q=s.querySelector("input");q.value="Result 15";q.dispatchEvent(new Event("input"));''')
+        until(prefix+'return s.querySelector(".jump").textContent.includes("Test 15")')
+        js(prefix+'''const main=document.querySelector("main");
+            main.dataset.low=main.scrollTop;
+            main.addEventListener("scroll",()=>{main.dataset.low=Math.min(+main.dataset.low,main.scrollTop)});
+            s.querySelector(".jump").click();''')
+        until(prefix+'return s.querySelector(".status").textContent==="Prompt located"')
+        assert js('''const main=document.querySelector("main");
+            const center=Math.round(+main.dataset.center);
+            return scrollY===150 && +main.dataset.low===center-100 &&
+                Math.abs(main.scrollTop-center)<=1''')
+        js('document.body.style.cssText="";window.scrollTo(0,0)')
+        print(site,'search, nested and adjacent jumps OK',flush=True)
     js(prefix+'''const q=s.querySelector("input");q.value="";q.dispatchEvent(new Event("input"));
         q.focus();q.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}));''')
     until(prefix+'return s.activeElement?.className==="jump"')
@@ -154,6 +176,25 @@ def test(tmp):
         }
         main.onscroll=render;render();''')
     until(prefix+'return s.querySelector("output").textContent==="7 / 7"')
+    # Move the window down and back without scanning. The next unmounted
+    # prompt below the window has been indexed but has no scan offset.
+    for pos,count in [(600,11),(960,14),(600,14)]:
+        js('document.querySelector("main").scrollTop=arguments[0]',pos)
+        until(prefix+f'return s.querySelector("output").textContent==="{count} / {count}"')
+        time.sleep(.32)
+    js(prefix+'s.querySelector(".list").scrollTop=9999;')
+    until(prefix+'''return !!s.querySelector('[data-pos="11"]')''')
+    js(prefix+'''const main=document.querySelector("main");
+        main.dataset.min=main.scrollTop;
+        main.addEventListener("scroll",()=>{main.dataset.min=Math.min(+main.dataset.min,main.scrollTop)});
+        s.querySelector('[data-pos="11"] .jump').click();''')
+    until(prefix+'return s.querySelector(".status").textContent==="Prompt located"',10)
+    low=js('return +document.querySelector("main").dataset.min')
+    print("Downward virtual jump from 600, lowest offset",low,flush=True)
+    assert low>=600
+    assert js('return document.querySelector("main").scrollTop')>900
+    js('document.querySelector("main").scrollTop=0')
+    time.sleep(.4)
     js(prefix+'s.querySelector("footer button").click()')
     until(prefix+'return s.querySelector("output").textContent==="20 / 20" && s.querySelector("footer button").textContent==="Scan chat"',12)
     until('return document.querySelector("main").scrollTop===0')
