@@ -1,0 +1,48 @@
+name: Verify and package Firefox extension
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run lint
+      - name: Verify deterministic packaging
+        run: |
+          version=$(node -p "require('./extension/manifest.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag and extension version differ"
+            exit 1
+          fi
+          npm run build
+          (cd dist && sha256sum "ChatNavigator-$version.zip" > SHA256SUMS)
+          npm run build
+          (cd dist && sha256sum --check SHA256SUMS)
+          node_modules/.bin/addons-linter --warnings-as-errors "dist/ChatNavigator-$version.zip"
+      - name: Install in Firefox and exercise local fixtures
+        run: |
+          firefox --version
+          npm run smoke
+          (cd dist && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatNavigator-unsigned
+          path: |
+            dist/ChatNavigator-[0-9]*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error

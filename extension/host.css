@@ -1,0 +1,4 @@
+/* Firefox removes manifest styles on disable even when injected DOM survives. */
+#chatnavigator-outline[data-cn-host] {
+  --chatnavigator-mounted: flex !important;
+}

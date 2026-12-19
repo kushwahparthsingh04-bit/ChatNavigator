@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "ChatNavigator",
+  "description": "Find prompts and answers, jump between messages and export an outline on ChatGPT, Gemini, Claude, Perplexity and Grok.",
+  "version": "1.0.0",
+  "browser_specific_settings": {
+    "gecko_android": { "strict_min_version": "142.0" },
+    "gecko": {
+      "id": "chatnavigator@kushwahparthsingh04-bit.github.io",
+      "strict_min_version": "140.12.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "48": "icon.svg", "96": "icon.svg" },
+  "permissions": ["storage", "alarms"],
+  "background": { "scripts": ["common.js", "cache.js", "background.js"] },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ChatNavigator settings"
+  },
+  "commands": {
+    "find": {
+      "suggested_key": { "default": "Ctrl+Shift+F", "mac": "MacCtrl+Shift+F" },
+      "description": "Focus the conversation search"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*",
+        "https://perplexity.ai/*",
+        "https://www.perplexity.ai/*",
+        "https://grok.com/*"
+      ],
+      "js": [
+        "common.js",
+        "adapters/chatgpt.js",
+        "adapters/gemini.js",
+        "adapters/claude.js",
+        "adapters/perplexity.js",
+        "adapters/grok.js",
+        "index.js",
+        "cache.js",
+        "navigation.js",
+        "style.js",
+        "panel.js",
+        "content.js"
+      ],
+      "css": ["host.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
