@@ -155,3 +155,16 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Extension packages and local QA
+dist/
+web-ext-artifacts/
+*.xpi
+*.zip
+*.log
+*.pem
+*.key
+profiles/
+.firefox*/
+.env*
+__pycache__/

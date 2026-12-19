@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>ChatNavigator settings</title>
+  <link rel="stylesheet" href="popup.css" />
+  <header>
+    <img src="icon.svg" width="32" alt="" /><strong>ChatNavigator</strong>
+  </header>
+  <h1>Show on</h1>
+  <div id="sites"></div>
+  <p>
+    Allow site access in Firefox and reload open chats after installation. Other
+    pages are unsupported.
+  </p>
+  <label for="retention">Saved prompt cache</label>
+  <select id="retention">
+    <option value="0">Off · memory only</option>
+    <option value="1">1 day</option>
+    <option value="7">7 days</option>
+    <option value="30">30 days</option>
+  </select>
+  <p>
+    Only for identifiable accounts and saved chats. Stored unencrypted on this
+    device. Changing retention clears saved prompts.
+  </p>
+  <button id="clear">Clear cache</button>
+  <button id="reset">Reset settings</button>
+  <p role="status"></p>
+  <hr />
+  <p id="shortcut"></p>
+  <p>
+    To change the shortcut, open Manage Extension Shortcuts from the gear in
+    about:addons.
+  </p>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</html>
